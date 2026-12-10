@@ -637,9 +637,18 @@ function buildNav(){
 // ── API KATMANI ───────────────────────────────────────────────────────────────
 const API = '/api';
 async function apiGet(path){const r=await fetch(API+path);return r.json();}
-async function apiPost(path,data){const r=await fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return r.json();}
-async function apiPut(path,data){const r=await fetch(API+path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return r.json();}
-async function apiDel(path){const r=await fetch(API+path,{method:'DELETE'});return r.json();}
+async function apiCevap(r){
+  let d=null;try{d=await r.json();}catch(e){}
+  if(!r.ok||(d&&d.error))throw new Error((d&&d.error)||('Sunucu hatası ('+r.status+')'));
+  return d;
+}
+async function apiPost(path,data){const r=await fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return apiCevap(r);}
+async function apiPut(path,data){const r=await fetch(API+path,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});return apiCevap(r);}
+async function apiDel(path){const r=await fetch(API+path,{method:'DELETE'});return apiCevap(r);}
+window.addEventListener('unhandledrejection',e=>{
+  const m=(e.reason&&e.reason.message)||String(e.reason||'');
+  alert('⚠️ İşlem kaydedilemedi!\n\n'+m+'\n\nSayfayı yenileyip kontrol edin; kayıt listede yoksa tekrar girin.');
+});
 
 // ── HISTORY / BACK ────────────────────────────────────────────────────────────
 let curSec='dashboard';
@@ -2356,7 +2365,9 @@ async function saveAlis(){
   closeM();await loadAll();
 }
 
+let satisKaydediliyor=false;
 async function saveSatis(){
+  if(satisKaydediliyor)return;
   const secim=String(gv('f-musId')||'');
   if(!secim)return alert('Lütfen araç/müşteri seçin.');
   const secilenArac=secim.startsWith('a')?aracBul(Number(secim.slice(1))):null;
@@ -2369,8 +2380,17 @@ async function saveSatis(){
   const servisKm=gn('f-servis-km');
   const sonrakiBakim=gv('f-sonraki-bakim')||null;
   const sonrakiBakimKm=gn('f-sonraki-bakim-km');
-  if(iscilik>0)satisSepet.push({urunId:null,urunAd:'🔧 İşçilik'+(islem?' — '+islem:''),birim:'',miktar:1,satisFiyat:iscilik,toplam:iscilik});
-  const toplam=satisSepet.reduce((a,x)=>a+x.toplam,0);
+  if(sonrakiBakimKm>0&&servisKm>0&&sonrakiBakimKm<=servisKm)
+    return alert('⚠️ Sonraki bakım KM ('+sonrakiBakimKm.toLocaleString('tr-TR')+') servise gelen KM\'den ('+servisKm.toLocaleString('tr-TR')+') büyük olmalı.\n\nÖrnek: '+(servisKm+10000).toLocaleString('tr-TR')+' km');
+  if(secilenArac&&servisKm>0&&secilenArac.km>0&&servisKm<secilenArac.km&&!confirm('Girilen KM ('+servisKm.toLocaleString('tr-TR')+'), aracın kayıtlı KM\'sinden ('+secilenArac.km.toLocaleString('tr-TR')+') düşük. Doğru mu?'))return;
+  const ayniGun=S.satislar.filter(s=>s.tarih===gv('f-tarih')&&(secilenArac?s.aracId===secilenArac.id||(s.aracPlaka&&s.aracPlaka===secilenArac.plaka):s.musteriId===mId));
+  if(ayniGun.length){
+    const saatler=[...new Set(ayniGun.map(s=>s.saat||'?'))].join(', ');
+    if(!confirm('⚠️ DİKKAT: Bu araca bu tarihte zaten servis kaydı var (saat: '+saatler+').\n\nAynı servisi ikinci kez giriyor olabilirsiniz. Kontrol için Fatura Kes sayfasına bakın.\n\nYine de YENİ bir servis olarak kaydedilsin mi?'))return;
+  }
+  const kalemler=[...satisSepet];
+  if(iscilik>0)kalemler.push({urunId:null,urunAd:'🔧 İşçilik'+(islem?' — '+islem:''),birim:'',miktar:1,satisFiyat:iscilik,toplam:iscilik});
+  const toplam=kalemler.reduce((a,x)=>a+x.toplam,0);
   const od=gv('f-odeme');
   const tarih=gv('f-tarih');const saat=gv('f-saat')||nowTime();
   let odenenTutar=0;let odemeDurumu=od;
@@ -2381,11 +2401,15 @@ async function saveSatis(){
     if(odenenTutar>=toplam){odenenTutar=toplam;odemeDurumu='odendi';}
   }
   const aciklama=gv('f-aciklama');
-  const istekler=satisSepet.map(x=>{
+  satisKaydediliyor=true;
+  const btn=document.querySelector('.mfoot .bp-btn[onclick="saveSatis()"]');
+  if(btn){btn.disabled=true;btn.textContent='⏳ Kaydediliyor...';}
+  try{
+  const istekler=kalemler.map(x=>{
     const odenenX=odemeDurumu==='odendi'?x.toplam:Math.round(odenenTutar*(x.toplam/toplam)*100)/100;
     return apiPost('/satislar',{tarih,saat,musteriId:mId,musteriAd:mus.ad,urunId:x.urunId,urunAd:x.urunAd,miktar:x.miktar,satisFiyat:x.satisFiyat,toplam:x.toplam,odemeDurumu,odened:odenenX,aciklama,islem,km:servisKm,sonrakiBakim,sonrakiBakimKm,aracId:secilenArac?.id||null,aracPlaka:secilenArac?.plaka||''});
   });
-  satisSepet.forEach(x=>{
+  kalemler.forEach(x=>{
     const urun=S.urunler.find(u=>u.id===x.urunId);
     if(urun){urun.stok-=x.miktar;urun.sonH=todayStr();istekler.push(apiPut('/urunler/'+urun.id,urun));}
   });
@@ -2394,7 +2418,15 @@ async function saveSatis(){
   if(secilenArac&&servisKm>0){secilenArac.km=servisKm;istekler.push(apiPut('/araclar/'+secilenArac.id,secilenArac));}
   if(odenenTutar>0)istekler.push(apiPost('/tahsilatlar',{tarih,saat,tur:'tahsilat',aciklama:(secilenArac?.plaka||mus.ad)+' — servis tahsilatı',tutar:odenenTutar}));
   await Promise.all(istekler);
+  satisSepet=[];
   closeM();await loadAll();
+  }catch(e){
+    await loadAll();
+    alert('⚠️ Servis tam olarak KAYDEDİLEMEDİ!\n\nHata: '+e.message+'\n\nTekrar girmeden önce Fatura Kes sayfasından kaydın oluşup oluşmadığını kontrol edin.');
+  }finally{
+    satisKaydediliyor=false;
+    if(btn){btn.disabled=false;btn.textContent='💾 Kaydet';}
+  }
 }
 
 async function saveOAl(id){
