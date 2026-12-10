@@ -2173,6 +2173,12 @@ function openArac(musteriId,aracId){
 async function saveArac(musteriId,aracId){
   const plaka=gv('f-a-plaka').toUpperCase();
   if(!plaka)return alert('Plaka zorunludur.');
+  const norm=v=>String(v||'').toUpperCase().replace(/İ/g,'I').replace(/[^A-Z0-9]/g,'');
+  const ayni=S.araclar.find(a=>a.id!==aracId&&norm(a.plaka)===norm(plaka));
+  if(ayni){
+    const sahip=S.musteriler.find(m=>m.id===ayni.musteriId);
+    return alert('⚠️ '+ayni.plaka+' plakalı araç zaten kayıtlı'+(sahip?' ('+sahip.ad+')':'')+'.\n\nAynı aracı ikinci kez eklemeyin. Servis girerken listeden mevcut aracı seçin; bilgisini değiştirmek için araç çipine tıklayıp düzenleyin.');
+  }
   const veri={musteriId,plaka,arac:gv('f-a-arac'),sase:gv('f-a-sase').toUpperCase(),km:gn('f-a-km')};
   if(aracId){const a=aracBul(aracId);Object.assign(a,veri);await apiPut('/araclar/'+aracId,a);}
   else{await apiPost('/araclar',veri);}
