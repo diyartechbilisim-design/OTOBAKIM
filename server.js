@@ -144,8 +144,19 @@ app.get('/api/sorgula', async (req, res) => {
       console.log('Sorgu eşleşmedi -> plaka:', plaka, 'sase son6:', sase.slice(-6));
       return res.status(404).json({ error: 'Bu plaka ve şasi numarasıyla eşleşen araç bulunamadı.' });
     }
-    const a = ar.rows[0];
-    const s = await pool.query('SELECT s.*, u.marka AS marka FROM satislar s LEFT JOIN urunler u ON u.id = s.urun_id WHERE s.arac_id=$1 OR (s.arac_id IS NULL AND s.musteri_id=$2) ORDER BY s.tarih DESC, s.saat DESC', [a.id, a.musteri_id]);
+    // Aynı plaka+şasi birden fazla kayıtta olabilir (araç silinip yeniden eklenmişse vb.)
+    const aracIdler = ar.rows.map(x => x.id);
+    const musteriIdler = [...new Set(ar.rows.map(x => x.musteri_id))];
+    const a = ar.rows.reduce((en, x) => (parseInt(x.km||0) > parseInt(en.km||0) ? x : en), ar.rows[0]);
+    const s = await pool.query(
+      `SELECT s.*, u.marka AS marka FROM satislar s LEFT JOIN urunler u ON u.id = s.urun_id
+       WHERE s.arac_id = ANY($1::int[])
+          OR REGEXP_REPLACE(UPPER(COALESCE(s.arac_plaka,'')),'[^A-Z0-9]','','g') = $3
+          OR (s.musteri_id = ANY($2::int[]) AND (s.arac_id IS NULL OR NOT EXISTS (SELECT 1 FROM araclar x WHERE x.id = s.arac_id)))
+          OR (s.musteri_id = ANY($2::int[]) AND (SELECT COUNT(*) FROM araclar y WHERE y.musteri_id = s.musteri_id) = 1)
+       ORDER BY s.tarih DESC, s.saat DESC`,
+      [aracIdler, musteriIdler, plaka]);
+    if(!s.rows.length) console.log('Sorgu: araç bulundu ama servis yok -> arac idler:', aracIdler, 'musteri:', musteriIdler);
     res.json({ arac: { plaka: a.plaka, arac: a.arac||'', km: parseInt(a.km||0) }, servisler: s.rows.map(r2 => ({ ...fs(r2), marka: r2.marka||'' })) });
   } catch(e) { console.error('GET sorgula:', e.message); res.status(500).json({ error: e.message }); }
 });

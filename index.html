@@ -1952,6 +1952,18 @@ function switchAlisTab(t){
   }
 }
 
+function toggleSatisOdeme(v){
+  const alan=document.getElementById('satis-kismi-alan');
+  if(alan)alan.style.display=(v==='kismi')?'block':'none';
+  updateSatisKalanGoster();
+}
+function updateSatisKalanGoster(){
+  const iscilik=parseFloat(document.getElementById('f-iscilik')?.value)||0;
+  const toplam=satisSepet.reduce((a,x)=>a+x.toplam,0)+iscilik;
+  const odenen=parseFloat(document.getElementById('f-satis-odeme-tutar')?.value)||0;
+  const el=document.getElementById('satis-kalan-goster');
+  if(el)el.innerHTML=toplam>0?`Toplam: <b>${fmt(toplam)}</b> — Tahsil: <b style="color:var(--green)">${fmt(odenen)}</b> — Kalan: <b style="color:var(--red)">${fmt(Math.max(0,toplam-odenen))}</b>`:'';
+}
 function toggleAlisOdeme(v){
   const alan=document.getElementById('alis-kismi-alan');
   if(alan)alan.style.display=(v==='kismi')?'block':'none';
