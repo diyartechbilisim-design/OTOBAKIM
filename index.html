@@ -1136,7 +1136,7 @@ function rFatura(){
     return `<tr>
       <td style="width:34px"><input type="checkbox" style="width:17px;height:17px;cursor:pointer" ${faturaSecili.has(key)?'checked':''} onchange="faturaSecim(this,'${key}',${g.musteriId})"></td>
       <td class="mono" style="color:var(--text2);font-size:11px">${fmtDT(g.tarih,g.saat)}</td>
-      <td class="fw7">${g.kalemler.find(x=>x.aracPlaka)?.aracPlaka||'—'}</td>
+      <td class="fw7">${g.kalemler.find(x=>x.aracPlaka)?.aracPlaka||`<span class="badge br" style="cursor:pointer" title="Bu servis bir araca bağlı değil, bakım sorgusunda görünmez. Düzeltmek için tıklayın." onclick="openServisDuzenle(${g.musteriId},'${g.tarih}','${g.saat}')">⚠️ Araç yok</span>`}</td>
       <td>${g.musteriAd}</td>
       <td style="max-width:240px;white-space:normal">${g.islem||g.kalemler.map(x=>x.urunAd).join(', ')}</td>
       <td class="mono fw7 tg">${fmt(g.toplam)}</td>
@@ -1329,7 +1329,11 @@ function openServisDuzenle(musteriId,tarih,saat){
   const kalemler=S.satislar.filter(s=>s.musteriId===musteriId&&s.tarih===tarih&&(s.saat||'')===(saat||''));
   if(!kalemler.length)return alert('Kayıt bulunamadı.');
   const ilk=kalemler.find(x=>x.islem)||kalemler[0];
+  const mevcutAracId=kalemler.find(x=>x.aracId)?.aracId||null;
+  const aracSira=[...S.araclar].sort((a,b)=>(b.musteriId===musteriId)-(a.musteriId===musteriId));
+  const aO=aracSira.map(a=>{const m=S.musteriler.find(x=>x.id===a.musteriId);return `<option value="${a.id}"${a.id===mevcutAracId?' selected':''}>${a.plaka} — ${m?.ad||'?'}${a.arac?' ('+a.arac+')':''}</option>`;}).join('');
   openM(mW('✏️ Servis Bilgilerini Düzenle',`
+    <div class="field"><label class="flabel">Araç</label><select id="f-sd-arac"><option value="">${mevcutAracId?'Seçiniz...':'⚠️ Araç bağlı değil — seçin'}</option>${aO}</select></div>
     <div class="field"><label class="flabel">Yapılan İşlem</label><input id="f-sd-islem" value="${(kalemler.find(x=>x.islem)?.islem||'').replace(/"/g,'&quot;')}"></div>
     <div class="g2">
       <div class="field"><label class="flabel">Servise Gelen KM</label><input type="number" id="f-sd-km" value="${kalemler.find(x=>x.km)?.km||0}"></div>
@@ -1345,9 +1349,23 @@ async function saveServisDuzenle(musteriId,tarih,saat){
   const km=gn('f-sd-km');
   const sonrakiBakim=gv('f-sd-sbakim')||null;
   const sonrakiBakimKm=gn('f-sd-sbakim-km');
-  await Promise.all(kalemler.map(s=>{s.islem=islem;s.km=km;s.sonrakiBakim=sonrakiBakim;s.sonrakiBakimKm=sonrakiBakimKm;return apiPut('/satislar/'+s.id,s);}));
-  const aId=kalemler.find(x=>x.aracId)?.aracId;
-  const arac=aId?aracBul(aId):null;
+  if(sonrakiBakimKm>0&&km>0&&sonrakiBakimKm<=km)return alert('⚠️ Sonraki bakım KM, servise gelen KM\'den büyük olmalı.');
+  const secAracId=Number(gv('f-sd-arac'))||null;
+  const yeniArac=secAracId?aracBul(secAracId):null;
+  if(!yeniArac)return alert('Lütfen servisin yapıldığı aracı seçin.');
+  const istekler=[];
+  if(yeniArac.musteriId!==musteriId){
+    const eski=S.musteriler.find(x=>x.id===musteriId);
+    const yeni=S.musteriler.find(x=>x.id===yeniArac.musteriId);
+    if(!confirm('Seçilen araç ('+yeniArac.plaka+') başka bir müşteri kaydına ait: '+(yeni?.ad||'?')+'.\n\nBu servis ve tutarları o müşteriye taşınsın mı?'))return;
+    const top=kalemler.reduce((a,x)=>a+x.toplam,0), od=kalemler.reduce((a,x)=>a+(x.odened||0),0);
+    if(eski){eski.toplamBorc=Math.max(0,eski.toplamBorc-top);eski.odenen=Math.max(0,eski.odenen-od);istekler.push(apiPut('/musteriler/'+eski.id,eski));}
+    if(yeni){yeni.toplamBorc+=top;yeni.odenen+=od;istekler.push(apiPut('/musteriler/'+yeni.id,yeni));}
+    kalemler.forEach(s=>{s.musteriId=yeniArac.musteriId;s.musteriAd=yeni?.ad||s.musteriAd;});
+  }
+  kalemler.forEach(s=>{s.islem=islem;s.km=km;s.sonrakiBakim=sonrakiBakim;s.sonrakiBakimKm=sonrakiBakimKm;s.aracId=yeniArac.id;s.aracPlaka=yeniArac.plaka;istekler.push(apiPut('/satislar/'+s.id,s));});
+  try{await Promise.all(istekler);}catch(e){await loadAll();return alert('⚠️ Kaydedilemedi: '+e.message);}
+  const arac=yeniArac;
   if(arac&&km>0&&km>arac.km){arac.km=km;await apiPut('/araclar/'+arac.id,arac);}
   closeM();await loadAll();
 }
@@ -2078,11 +2096,11 @@ function onSatisEkleUrun(sel){
 
 function openSatis(){
   satisSepet=[];
-  const mO=S.araclar.map(a=>{const m=S.musteriler.find(x=>x.id===a.musteriId);return `<option value="a${a.id}">${a.plaka} — ${m?.ad||'?'}${a.arac?' ('+a.arac+')':''}</option>`;}).join('')+S.musteriler.filter(m=>!S.araclar.some(a=>a.musteriId===m.id)).map(m=>`<option value="m${m.id}">${m.ad} (araç kayıtlı değil)</option>`).join('');
+  const mO=S.araclar.map(a=>{const m=S.musteriler.find(x=>x.id===a.musteriId);return `<option value="a${a.id}">${a.plaka} — ${m?.ad||'?'}${a.arac?' ('+a.arac+')':''}</option>`;}).join('');
   const uO=S.urunler.map(u=>`<option value="${u.id}">${u.marka?u.marka+' ':''}${u.ad} — Stok: ${u.stok} ${u.birim}</option>`).join('');
   openM(mW('Yeni Servis Kaydı',`
     <div class="g2" style="margin-bottom:12px">
-      <div class="field"><label class="flabel">Araç / Müşteri</label><select id="f-musId" onchange="onServisMusteri(this)"><option value="">Seçiniz...</option>${mO}</select></div>
+      <div class="field"><label class="flabel">Araç (Plaka — Müşteri)</label><select id="f-musId" onchange="onServisMusteri(this)"><option value="">Seçiniz...</option>${mO}</select><div style="font-size:11px;color:var(--text3);margin-top:3px">Araç listede yoksa önce <b>Müşteriler & Araçlar</b> sayfasından aracı ekleyin.</div></div>
       <div class="g2">
         <div class="field"><label class="flabel">Tarih</label><input type="date" id="f-tarih" value="${todayStr()}"></div>
         <div class="field"><label class="flabel">Saat</label><input type="time" id="f-saat" value="${nowTime()}"></div>
@@ -2371,8 +2389,8 @@ async function saveSatis(){
   const secim=String(gv('f-musId')||'');
   if(!secim)return alert('Lütfen araç/müşteri seçin.');
   const secilenArac=secim.startsWith('a')?aracBul(Number(secim.slice(1))):null;
-  const mId=secilenArac?secilenArac.musteriId:Number(secim.slice(1));
-  if(!mId)return alert('Lütfen araç/müşteri seçin.');
+  if(!secilenArac)return alert('Lütfen listeden bir ARAÇ seçin.\n\nAraç kayıtlı değilse önce Müşteriler & Araçlar sayfasından ekleyin; aksi halde servis bakım sorgusunda görünmez.');
+  const mId=secilenArac.musteriId;
   const iscilik=gn('f-iscilik');
   if(satisSepet.length===0&&iscilik<=0)return alert('En az bir parça ekleyin veya işçilik ücreti girin.');
   const mus=S.musteriler.find(m=>m.id===mId);
@@ -2466,6 +2484,10 @@ async function saveGider(){
 }
 async function saveMus(){
   if(!gv('f-ad'))return alert('Ad soyad zorunludur.');
+  const nAd=v=>String(v||'').toLocaleLowerCase('tr-TR').replace(/\s+/g,' ').trim();
+  const nTel=v=>String(v||'').replace(/\D/g,'').slice(-10);
+  const ayni=S.musteriler.find(m=>nAd(m.ad)===nAd(gv('f-ad'))||(nTel(gv('f-tel')).length>=10&&nTel(m.tel)===nTel(gv('f-tel'))));
+  if(ayni&&!confirm('⚠️ Bu müşteri zaten kayıtlı olabilir:\n\n'+ayni.ad+(ayni.tel?' — '+ayni.tel:'')+'\n\nAynı kişiyse İPTAL deyin; mevcut müşterinin kartından "＋ Araç Ekle" ile araç ekleyin.\n\nYine de YENİ müşteri oluşturulsun mu?'))return;
   const yeni=await apiPost('/musteriler',{ad:gv('f-ad'),tel:gv('f-tel'),adres:gv('f-adres')});
   closeM();await loadAll();
   if(yeni&&yeni.id)openArac(yeni.id);
