@@ -2204,7 +2204,13 @@ async function saveArac(musteriId,aracId){
   const ayni=S.araclar.find(a=>a.id!==aracId&&norm(a.plaka)===norm(plaka));
   if(ayni){
     const sahip=S.musteriler.find(m=>m.id===ayni.musteriId);
-    return alert('⚠️ '+ayni.plaka+' plakalı araç zaten kayıtlı'+(sahip?' ('+sahip.ad+')':'')+'.\n\nAynı aracı ikinci kez eklemeyin. Servis girerken listeden mevcut aracı seçin; bilgisini değiştirmek için araç çipine tıklayıp düzenleyin.');
+    const bu=S.musteriler.find(m=>m.id===musteriId);
+    if(sahip&&sahip.id===musteriId)return alert('ℹ️ '+ayni.plaka+' bu müşteride zaten kayıtlı. Bilgisini değiştirmek için müşteri kartındaki araç çipine tıklayın.');
+    if(sahip&&!confirm('⚠️ '+ayni.plaka+' plakalı araç şu an '+sahip.ad+' adına kayıtlı.\n\nAraç '+(bu?.ad||'bu müşteri')+' adına TAŞINSIN MI? (Araç el değiştirdiyse veya yanlış müşteriye eklendiyse Tamam deyin.)\n\nAracın eski servis geçmişi korunur.'))return;
+    const g={...ayni,musteriId,plaka,arac:gv('f-a-arac')||ayni.arac,sase:gv('f-a-sase').toUpperCase()||ayni.sase,km:gn('f-a-km')||ayni.km};
+    try{await apiPut('/araclar/'+ayni.id,g);}catch(e){return alert('⚠️ Kaydedilemedi: '+e.message);}
+    closeM();await loadAll();
+    return alert('✅ '+plaka+' bu müşteriye bağlandı.'+(sahip?'':' (Sahibi silinmiş eski bir araç kaydıydı.)')+' Eski servis geçmişi korundu.');
   }
   const veri={musteriId,plaka,arac:gv('f-a-arac'),sase:gv('f-a-sase').toUpperCase(),km:gn('f-a-km')};
   if(aracId){const a=aracBul(aracId);Object.assign(a,veri);await apiPut('/araclar/'+aracId,a);}
@@ -2520,7 +2526,7 @@ async function delRec(type,id){
 }
 async function delUrun(id){if(!confirm('Bu parçayı silmek istiyor musunuz?'))return;await apiDel('/urunler/'+id);await loadAll();}
 async function delMus(id){
-  if(!confirm('Bu müşteriyi ve araç kaydını silmek istiyor musunuz?'))return;
+  if(!confirm('Bu müşteriyi ve araçlarını silmek istiyor musunuz?\n\n(Servis kaydı olan müşteri, kayıtlar kaybolmasın diye silinmez.)'))return;
   const r=await apiDel('/musteriler/'+id).catch(e=>({error:e.message}));
   if(r&&r.error)return alert('Silinemedi: '+r.error);
   S.musteriler=S.musteriler.filter(x=>x.id!==id);

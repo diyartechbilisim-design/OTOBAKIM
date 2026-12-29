@@ -64,7 +64,16 @@ app.delete('/api/urunler/:id', async (req, res) => { try { await pool.query('DEL
 app.get('/api/musteriler', async (req, res) => { try { const r = await pool.query('SELECT * FROM musteriler ORDER BY id'); res.json(r.rows.map(fm)); } catch(e) { console.error('GET musteriler:', e.message); res.status(500).json({ error: e.message }); } });
 app.post('/api/musteriler', async (req, res) => { try { const { ad, tel, adres, plaka, arac, sase, km } = req.body; const r = await pool.query('INSERT INTO musteriler (ad,tel,adres,plaka,arac,sase,km) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *', [ad, tel||'', adres||'', plaka||'', arac||'', sase||'', km||0]); res.json(fm(r.rows[0])); } catch(e) { console.error('POST musteriler:', e.message); res.status(500).json({ error: e.message }); } });
 app.put('/api/musteriler/:id', async (req, res) => { try { const { ad, tel, adres, plaka, arac, sase, km, toplamBorc, odenen } = req.body; await pool.query('UPDATE musteriler SET ad=$1,tel=$2,adres=$3,plaka=$4,arac=$5,sase=$6,km=$7,toplam_borc=$8,odenen=$9 WHERE id=$10', [ad, tel||'', adres||'', plaka||'', arac||'', sase||'', km||0, toplamBorc||0, odenen||0, req.params.id]); res.json({ ok: true }); } catch(e) { console.error('PUT musteriler:', e.message); res.status(500).json({ error: e.message }); } });
-app.delete('/api/musteriler/:id', async (req, res) => { try { await pool.query('DELETE FROM musteriler WHERE id=$1', [req.params.id]); res.json({ ok: true }); } catch(e) { res.status(500).json({ error: e.message }); } });
+app.delete('/api/musteriler/:id', async (req, res) => {
+  try {
+    const sv = await pool.query('SELECT COUNT(DISTINCT (tarih, saat)) AS n FROM satislar WHERE musteri_id=$1', [req.params.id]);
+    const n = parseInt(sv.rows[0].n || 0);
+    if (n > 0) return res.status(409).json({ error: 'Bu müşterinin ' + n + ' servis kaydı var. Kayıtlar kaybolmasın diye müşteri silinemez. Gerekirse önce Fatura Kes sayfasından servisleri silin veya başka araca taşıyın.' });
+    await pool.query('DELETE FROM araclar WHERE musteri_id=$1', [req.params.id]);
+    await pool.query('DELETE FROM musteriler WHERE id=$1', [req.params.id]);
+    res.json({ ok: true });
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
 
 app.get('/api/saticilar', async (req, res) => { try { const r = await pool.query('SELECT * FROM saticilar ORDER BY id'); res.json(r.rows.map(ft)); } catch(e) { console.error('GET saticilar:', e.message); res.status(500).json({ error: e.message }); } });
 app.post('/api/saticilar', async (req, res) => { try { const { ad, tel } = req.body; const r = await pool.query('INSERT INTO saticilar (ad,tel) VALUES ($1,$2) RETURNING *', [ad, tel||'']); res.json(ft(r.rows[0])); } catch(e) { console.error('POST saticilar:', e.message); res.status(500).json({ error: e.message }); } });
@@ -109,8 +118,8 @@ app.post('/api/araclar', async (req, res) => {
   catch(e){ res.status(500).json({ error: e.message }); }
 });
 app.put('/api/araclar/:id', async (req, res) => {
-  try { const { plaka, arac, sase, km } = req.body;
-    await pool.query('UPDATE araclar SET plaka=$1,arac=$2,sase=$3,km=$4 WHERE id=$5', [plaka||'', arac||'', sase||'', km||0, req.params.id]);
+  try { const { plaka, arac, sase, km, musteriId } = req.body;
+    await pool.query('UPDATE araclar SET plaka=$1,arac=$2,sase=$3,km=$4,musteri_id=COALESCE($6,musteri_id) WHERE id=$5', [plaka||'', arac||'', sase||'', km||0, req.params.id, musteriId||null]);
     res.json({ ok: true }); }
   catch(e){ res.status(500).json({ error: e.message }); }
 });
